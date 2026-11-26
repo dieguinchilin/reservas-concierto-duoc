@@ -31,21 +31,58 @@ public class EfsService {
         return dest;
     }
 
-    // Nuevo metodo para guardar tickets PDF
-    public File guardarTicketPdf(String nombreArchivo, byte[] contenidoPdf)
+    // Validar ruta del archivo
+    private Path obtenerRuta(String nombreArchivo)
             throws IOException {
 
-        Path directorio = Paths.get(efsPath).toAbsolutePath().normalize();
+        Path directorio = Paths.get(efsPath)
+                .toAbsolutePath().normalize();
+
         Files.createDirectories(directorio);
 
         Path destino = directorio.resolve(nombreArchivo).normalize();
 
-        if (!destino.getParent().equals(directorio)) {
+        if (!directorio.equals(destino.getParent())) {
             throw new IOException("Nombre de archivo no permitido");
         }
+
+        return destino;
+    }
+
+    // Guardar o actualizar tickets PDF
+    public File guardarTicketPdf(
+            String nombreArchivo, byte[] contenidoPdf)
+            throws IOException {
+
+        Path destino = obtenerRuta(nombreArchivo);
 
         Files.write(destino, contenidoPdf);
 
         return destino.toFile();
+    }
+
+    // Descargar ticket PDF
+    public byte[] descargarTicketPdf(String nombreArchivo)
+            throws IOException {
+
+        Path destino = obtenerRuta(nombreArchivo);
+
+        return Files.readAllBytes(destino);
+    }
+
+    // Eliminar ticket PDF
+    public boolean eliminarTicketPdf(String nombreArchivo)
+            throws IOException {
+
+        Path destino = obtenerRuta(nombreArchivo);
+
+        return Files.deleteIfExists(destino);
+    }
+
+    // Verificar si existe un ticket
+    public boolean existeTicket(String nombreArchivo)
+            throws IOException {
+
+        return Files.isRegularFile(obtenerRuta(nombreArchivo));
     }
 }

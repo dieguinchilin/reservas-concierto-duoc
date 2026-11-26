@@ -1,7 +1,7 @@
-
 package cl.duoc.ejemplo.ms.administracion.archivos.reserva;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 
 public class Reserva {
@@ -24,7 +24,7 @@ public class Reserva {
         this.correoCliente = correoCliente;
         this.nombreEvento = nombreEvento;
         this.cantidadEntradas = cantidadEntradas;
-        this.fechaReserva = LocalDateTime.now();
+        this.fechaReserva = LocalDateTime.now(ZoneOffset.UTC);
     }
 
     public String getId() {
@@ -49,5 +49,17 @@ public class Reserva {
 
     public LocalDateTime getFechaReserva() {
         return fechaReserva;
+    }
+
+    public void actualizarReserva(
+            String nombreCliente,
+            String correoCliente,
+            String nombreEvento,
+            int cantidadEntradas) {
+
+        this.nombreCliente = nombreCliente;
+        this.correoCliente = correoCliente;
+        this.nombreEvento = nombreEvento;
+        this.cantidadEntradas = cantidadEntradas;
     }
 }
