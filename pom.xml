@@ -17,7 +17,7 @@
     <version>1.0.0</version>
 
     <name>ms-administracion-archivos</name>
-    <description>Microservicio de administracion de archivos y reservas de entradas para conciertos</description>
+    <description>Microservicio de reservas de eventos con tickets, RabbitMQ, Oracle Cloud, Azure y AWS S3</description>
 
     <properties>
         <java.version>21</java.version>
@@ -41,6 +41,44 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+        </dependency>
+
+        <!-- RabbitMQ: productores y consumidores -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-amqp</artifactId>
+        </dependency>
+
+        <!-- Spring Data JPA -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- Conexion con Oracle Cloud -->
+        <dependency>
+            <groupId>com.oracle.database.jdbc</groupId>
+            <artifactId>ojdbc11</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- Seguridad Wallet Oracle -->
+        <dependency>
+            <groupId>com.oracle.database.security</groupId>
+            <artifactId>oraclepki</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>com.oracle.database.security</groupId>
+            <artifactId>osdt_core</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>com.oracle.database.security</groupId>
+            <artifactId>osdt_cert</artifactId>
+            <scope>runtime</scope>
         </dependency>
 
         <!-- Pruebas de seguridad -->

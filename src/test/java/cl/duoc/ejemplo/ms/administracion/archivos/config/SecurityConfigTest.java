@@ -1,5 +1,7 @@
 package cl.duoc.ejemplo.ms.administracion.archivos.config;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -12,9 +14,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import cl.duoc.ejemplo.ms.administracion.archivos.reserva.ReservaController;
 import cl.duoc.ejemplo.ms.administracion.archivos.reserva.ReservaRepository;
 import cl.duoc.ejemplo.ms.administracion.archivos.reserva.TicketPdfService;
+import cl.duoc.ejemplo.ms.administracion.archivos.reserva.TicketProducer;
+import cl.duoc.ejemplo.ms.administracion.archivos.reserva.TicketAsincronoService;
 import cl.duoc.ejemplo.ms.administracion.archivos.service.AwsS3Service;
 import cl.duoc.ejemplo.ms.administracion.archivos.service.EfsService;
 
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -46,6 +51,12 @@ class SecurityConfigTest {
     @MockBean
     private EfsService efsService;
 
+    @MockBean
+    private TicketProducer ticketProducer;
+
+    @MockBean
+    private TicketAsincronoService ticketAsincronoService;
+
     @Test
     void debeRechazarUsuarioSinAutenticacion()
             throws Exception {
@@ -76,6 +87,9 @@ class SecurityConfigTest {
     @Test
     void debePermitirEstadisticasAlAdministrador()
             throws Exception {
+
+        when(reservaRepository.listarTodas())
+                .thenReturn(List.of());
 
         mockMvc.perform(get(RUTA_ESTADISTICAS)
                 .with(httpBasic(

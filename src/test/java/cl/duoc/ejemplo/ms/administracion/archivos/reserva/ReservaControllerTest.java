@@ -3,9 +3,11 @@ package cl.duoc.ejemplo.ms.administracion.archivos.reserva;
 import java.util.List;
 import java.util.Optional;
 import java.util.Map;
+import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
@@ -22,6 +24,8 @@ class ReservaControllerTest {
     private EfsService efsService;
     private AwsS3Service s3Service;
     private ReservaRepository repository;
+    private TicketProducer ticketProducer;
+    private TicketAsincronoService ticketAsincronoService;
     private ReservaController controller;
 
     private static final String NOMBRE = "Juan Perez";
@@ -38,12 +42,16 @@ class ReservaControllerTest {
         efsService = mock(EfsService.class);
         s3Service = mock(AwsS3Service.class);
         repository = mock(ReservaRepository.class);
+        ticketProducer = mock(TicketProducer.class);
+        ticketAsincronoService = mock(TicketAsincronoService.class);
 
         controller = new ReservaController(
                 pdfService,
                 efsService,
                 s3Service,
-                repository);
+                repository,
+                ticketProducer,
+                ticketAsincronoService);
 
         ReflectionTestUtils.setField(
                 controller, "bucket", BUCKET);
@@ -406,7 +414,7 @@ class ReservaControllerTest {
     @Test
     void debeModificarReserva() throws Exception {
 
-        Reserva reserva = prepararReserva();
+        Reserva reserva = prepararReservaProcesada();
 
         when(pdfService.generarTicket(reserva))
                 .thenReturn(pdf);
@@ -434,6 +442,21 @@ class ReservaControllerTest {
 
         verify(efsService).guardarTicketPdf(
                 nombreArchivo(reserva), pdf);
+
+        ArgumentCaptor<TicketAsincrono> captor =
+                ArgumentCaptor.forClass(TicketAsincrono.class);
+
+        verify(ticketAsincronoService).guardar(
+                captor.capture());
+
+        TicketAsincrono ticket = captor.getValue();
+
+        assertEquals(reserva.getId(), ticket.getId());
+        assertEquals("Maria", ticket.getNombreCliente());
+        assertEquals("maria@correo.cl", ticket.getCorreoCliente());
+        assertEquals(EVENTO, ticket.getNombreEvento());
+        assertEquals(5, ticket.getCantidadEntradas());
+        assertEquals("PROCESADO", ticket.getEstado());
     }
 
     @Test
@@ -441,7 +464,7 @@ class ReservaControllerTest {
 
         activarS3();
 
-        Reserva reserva = prepararReserva();
+        Reserva reserva = prepararReservaProcesada();
 
         when(pdfService.generarTicket(reserva))
                 .thenReturn(pdf);
@@ -456,6 +479,17 @@ class ReservaControllerTest {
                 BUCKET,
                 "tickets/" + nombreArchivo(reserva),
                 pdf);
+
+        ArgumentCaptor<TicketAsincrono> captor =
+                ArgumentCaptor.forClass(TicketAsincrono.class);
+
+        verify(ticketAsincronoService).guardar(
+                captor.capture());
+
+        assertEquals(
+                "s3://" + BUCKET + "/tickets/"
+                        + nombreArchivo(reserva),
+                captor.getValue().getRutaS3());
     }
 
     @Test
@@ -478,12 +512,40 @@ class ReservaControllerTest {
                 error.getStatusCode());
     }
 
+    @Test
+    void debeRechazarModificacionDeTicketPendiente()
+            throws Exception {
+
+        Reserva reserva = prepararReserva();
+
+        when(ticketAsincronoService.buscarPorId(
+                reserva.getId()))
+                .thenReturn(Optional.empty());
+
+        var error = assertThrows(
+                ResponseStatusException.class,
+                () -> controller.modificarReserva(
+                        reserva.getId(), solicitudValida()));
+
+        assertEquals(HttpStatus.CONFLICT,
+                error.getStatusCode());
+
+        verify(ticketAsincronoService, never())
+                .guardar(any(TicketAsincrono.class));
+
+        verify(repository, never())
+                .guardar(any(Reserva.class));
+
+        verify(ticketProducer).enviarError(
+                eq(reserva.getId()), anyString());
+    }
+
     // ELIMINACION DE RESERVAS
 
     @Test
     void debeEliminarReserva() throws Exception {
 
-        Reserva reserva = prepararReserva();
+        Reserva reserva = prepararReservaProcesada();
 
         var respuesta = controller.eliminarReserva(
                 reserva.getId());
@@ -494,6 +556,9 @@ class ReservaControllerTest {
         verify(efsService).eliminarTicketPdf(
                 nombreArchivo(reserva));
 
+        verify(ticketAsincronoService).eliminar(
+                reserva.getId());
+
         verify(repository).eliminar(
                 reserva.getId());
     }
@@ -503,7 +568,7 @@ class ReservaControllerTest {
 
         activarS3();
 
-        Reserva reserva = prepararReserva();
+        Reserva reserva = prepararReservaProcesada();
 
         var respuesta = controller.eliminarReserva(
                 reserva.getId());
@@ -515,8 +580,42 @@ class ReservaControllerTest {
                 BUCKET,
                 "tickets/" + nombreArchivo(reserva));
 
+        verify(efsService).eliminarTicketPdf(
+                nombreArchivo(reserva));
+
+        verify(ticketAsincronoService).eliminar(
+                reserva.getId());
+
         verify(repository).eliminar(
                 reserva.getId());
+    }
+
+    @Test
+    void debeRechazarEliminacionDeTicketPendiente()
+            throws Exception {
+
+        Reserva reserva = prepararReserva();
+
+        when(ticketAsincronoService.buscarPorId(
+                reserva.getId()))
+                .thenReturn(Optional.empty());
+
+        var error = assertThrows(
+                ResponseStatusException.class,
+                () -> controller.eliminarReserva(
+                        reserva.getId()));
+
+        assertEquals(HttpStatus.CONFLICT,
+                error.getStatusCode());
+
+        verify(ticketAsincronoService, never())
+                .eliminar(anyString());
+
+        verify(repository, never())
+                .eliminar(anyString());
+
+        verify(ticketProducer).enviarError(
+                eq(reserva.getId()), anyString());
     }
 
     // ESTADISTICAS
@@ -585,6 +684,116 @@ class ReservaControllerTest {
                 datos.get("reservasPorEvento"));
     }
 
+    // PRUEBAS RABBITMQ
+
+    @Test
+    void debeEnviarTicketARabbitMQ() throws Exception {
+
+        when(pdfService.generarTicket(any(Reserva.class)))
+                .thenReturn(pdf);
+
+        var respuesta = controller.generarTicket(
+                solicitudValida());
+
+        assertEquals(HttpStatus.OK,
+                respuesta.getStatusCode());
+
+        verify(ticketProducer).enviarTicket(
+                any(TicketAsincrono.class));
+    }
+
+    @Test
+    void debeEnviarDatosCorrectosARabbitMQ() throws Exception {
+
+        when(pdfService.generarTicket(any(Reserva.class)))
+                .thenReturn(pdf);
+
+        var respuesta = controller.generarTicket(
+                solicitudValida());
+
+        ArgumentCaptor<TicketAsincrono> captor =
+                ArgumentCaptor.forClass(TicketAsincrono.class);
+
+        verify(ticketProducer).enviarTicket(
+                captor.capture());
+
+        TicketAsincrono ticket = captor.getValue();
+
+        assertNotNull(ticket.getId());
+
+        assertEquals(
+                respuesta.getHeaders().getFirst("X-Reserva-Id"),
+                ticket.getId());
+
+        assertEquals(NOMBRE, ticket.getNombreCliente());
+        assertEquals(CORREO, ticket.getCorreoCliente());
+        assertEquals(EVENTO, ticket.getNombreEvento());
+        assertEquals(2, ticket.getCantidadEntradas());
+        assertEquals("PENDIENTE", ticket.getEstado());
+
+        assertNotNull(ticket.getFechaReserva());
+    }
+
+    @Test
+    void debeEnviarRutaS3ARabbitMQ() throws Exception {
+
+        activarS3();
+
+        when(pdfService.generarTicket(any(Reserva.class)))
+                .thenReturn(pdf);
+
+        controller.generarTicket(solicitudValida());
+
+        ArgumentCaptor<TicketAsincrono> captor =
+                ArgumentCaptor.forClass(TicketAsincrono.class);
+
+        verify(ticketProducer).enviarTicket(
+                captor.capture());
+
+        TicketAsincrono ticket = captor.getValue();
+
+        assertEquals(
+                "s3://" + BUCKET + "/tickets/ticket-"
+                        + ticket.getId() + ".pdf",
+                ticket.getRutaS3());
+    }
+
+    @Test
+    void debeEnviarErrorARabbitMQ() {
+
+        assertThrows(
+                ResponseStatusException.class,
+                () -> controller.generarTicket(
+                        new ReservaController.ReservaSolicitud(
+                                NOMBRE, CORREO, EVENTO, 0)));
+
+        verify(ticketProducer).enviarError(
+                eq("SIN-ID"), anyString());
+
+        verify(ticketProducer, never())
+                .enviarTicket(any(TicketAsincrono.class));
+    }
+
+    @Test
+    void debeRegistrarErrorPorFalloDeGeneracion()
+            throws Exception {
+
+        when(pdfService.generarTicket(any(Reserva.class)))
+                .thenThrow(new IllegalStateException(
+                        "Error al generar PDF"));
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> controller.generarTicket(
+                        solicitudValida()));
+
+        verify(ticketProducer).enviarError(
+                anyString(), eq("Error al generar PDF"));
+
+        verify(ticketProducer, never())
+                .enviarTicket(any(TicketAsincrono.class));
+    }
+
     // METODOS AUXILIARES
 
     private Reserva crearReserva() {
@@ -599,6 +808,28 @@ class ReservaControllerTest {
 
         when(repository.buscarPorId(reserva.getId()))
                 .thenReturn(Optional.of(reserva));
+
+        return reserva;
+    }
+
+    private Reserva prepararReservaProcesada()
+            throws Exception {
+
+        Reserva reserva = prepararReserva();
+
+        TicketAsincrono ticket = new TicketAsincrono();
+
+        ticket.setId(reserva.getId());
+        ticket.setNombreCliente(reserva.getNombreCliente());
+        ticket.setCorreoCliente(reserva.getCorreoCliente());
+        ticket.setNombreEvento(reserva.getNombreEvento());
+        ticket.setCantidadEntradas(reserva.getCantidadEntradas());
+        ticket.setFechaReserva(LocalDateTime.now());
+        ticket.setEstado("PROCESADO");
+
+        when(ticketAsincronoService.buscarPorId(
+                reserva.getId()))
+                .thenReturn(Optional.of(ticket));
 
         return reserva;
     }
