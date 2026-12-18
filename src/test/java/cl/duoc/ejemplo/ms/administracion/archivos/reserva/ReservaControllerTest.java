@@ -11,6 +11,9 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 
 import cl.duoc.ejemplo.ms.administracion.archivos.service.AwsS3Service;
 import cl.duoc.ejemplo.ms.administracion.archivos.service.EfsService;
@@ -27,6 +30,9 @@ class ReservaControllerTest {
     private TicketProducer ticketProducer;
     private TicketAsincronoService ticketAsincronoService;
     private ReservaController controller;
+
+    private Authentication admin;
+    private Authentication cliente;
 
     private static final String NOMBRE = "Juan Perez";
     private static final String CORREO = "juan@correo.cl";
@@ -58,6 +64,16 @@ class ReservaControllerTest {
 
         ReflectionTestUtils.setField(
                 controller, "subirS3", false);
+
+        admin = new UsernamePasswordAuthenticationToken(
+                "admin",
+                null,
+                List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
+
+        cliente = new UsernamePasswordAuthenticationToken(
+                "juan",
+                null,
+                List.of(new SimpleGrantedAuthority("ROLE_CLIENTE")));
     }
 
     // GENERACION DE TICKETS
@@ -215,7 +231,7 @@ class ReservaControllerTest {
                 respuesta.getStatusCode());
 
         verify(s3Service).subirTicketPdf(
-                BUCKET, "tickets/" + archivo, pdf);
+                BUCKET, "tickets/concierto-de-rock-2026/" + archivo, pdf);
     }
 
     @Test
@@ -248,7 +264,7 @@ class ReservaControllerTest {
                 .thenReturn(pdf);
 
         var respuesta = controller.descargarTicket(
-                reserva.getId(), null, null);
+                reserva.getId(), null, null, admin);
 
         assertEquals(HttpStatus.OK,
                 respuesta.getStatusCode());
@@ -266,11 +282,11 @@ class ReservaControllerTest {
 
         when(s3Service.downloadAsBytes(
                 BUCKET,
-                "tickets/" + nombreArchivo(reserva)))
+                "tickets/concierto-de-rock-2026/" + nombreArchivo(reserva)))
                 .thenReturn(pdf);
 
         var respuesta = controller.descargarTicket(
-                reserva.getId(), null, null);
+                reserva.getId(), null, null, admin);
 
         assertEquals(HttpStatus.OK,
                 respuesta.getStatusCode());
@@ -290,7 +306,7 @@ class ReservaControllerTest {
         var error = assertThrows(
                 ResponseStatusException.class,
                 () -> controller.descargarTicket(
-                        id, null, null));
+                        id, null, null, admin));
 
         assertEquals(HttpStatus.NOT_FOUND,
                 error.getStatusCode());
@@ -302,7 +318,7 @@ class ReservaControllerTest {
         var error = assertThrows(
                 ResponseStatusException.class,
                 () -> controller.descargarTicket(
-                        "id-invalido", null, null));
+                        "id-invalido", null, null, admin));
 
         assertEquals(HttpStatus.BAD_REQUEST,
                 error.getStatusCode());
@@ -317,7 +333,7 @@ class ReservaControllerTest {
                 .thenReturn(List.of());
 
         var respuesta = controller.descargarTicket(
-                null, null, null);
+                null, null, null, admin);
 
         assertEquals(HttpStatus.OK,
                 respuesta.getStatusCode());
@@ -334,7 +350,7 @@ class ReservaControllerTest {
                 .thenReturn(List.of(reserva));
 
         var respuesta = controller.descargarTicket(
-                null, null, null);
+                null, null, null, admin);
 
         assertEquals(List.of(reserva),
                 respuesta.getBody());
@@ -355,7 +371,7 @@ class ReservaControllerTest {
                 .thenReturn(List.of(primera, segunda));
 
         var respuesta = controller.descargarTicket(
-                null, CORREO, null);
+                null, CORREO, null, admin);
 
         assertEquals(List.of(primera),
                 respuesta.getBody());
@@ -376,7 +392,7 @@ class ReservaControllerTest {
                 .thenReturn(List.of(primera, segunda));
 
         var respuesta = controller.descargarTicket(
-                null, null, EVENTO);
+                null, null, EVENTO, admin);
 
         assertEquals(List.of(primera),
                 respuesta.getBody());
@@ -391,7 +407,7 @@ class ReservaControllerTest {
                 .thenReturn(List.of(reserva));
 
         var respuesta = controller.descargarTicket(
-                null, CORREO, EVENTO);
+                null, CORREO, EVENTO, admin);
 
         assertEquals(List.of(reserva),
                 respuesta.getBody());
@@ -404,9 +420,141 @@ class ReservaControllerTest {
                 .thenReturn(List.of(crearReserva()));
 
         var respuesta = controller.descargarTicket(
-                "", "otro@correo.cl", EVENTO);
+                "", "otro@correo.cl", EVENTO, admin);
 
         assertEquals(List.of(), respuesta.getBody());
+    }
+
+    // NUEVAS PRUEBAS DE SEGURIDAD
+
+    @Test
+    void clienteDebeDescargarSuPropioTicket()
+            throws Exception {
+
+        Reserva reserva = prepararReserva();
+
+        when(efsService.descargarTicketPdf(
+                nombreArchivo(reserva)))
+                .thenReturn(pdf);
+
+        var respuesta = controller.descargarTicket(
+                reserva.getId(), null, null, cliente);
+
+        assertEquals(HttpStatus.OK,
+                respuesta.getStatusCode());
+
+        assertArrayEquals(pdf,
+                (byte[]) respuesta.getBody());
+    }
+
+    @Test
+    void clienteNoDebeDescargarTicketAjeno()
+            throws Exception {
+
+        Reserva reserva = new Reserva(
+                "Maria",
+                "maria@correo.cl",
+                EVENTO,
+                3);
+
+        when(repository.buscarPorId(reserva.getId()))
+                .thenReturn(Optional.of(reserva));
+
+        var error = assertThrows(
+                ResponseStatusException.class,
+                () -> controller.descargarTicket(
+                        reserva.getId(),
+                        null,
+                        null,
+                        cliente));
+
+        assertEquals(HttpStatus.FORBIDDEN,
+                error.getStatusCode());
+
+        verifyNoInteractions(efsService, s3Service);
+        verifyNoInteractions(ticketProducer);
+    }
+
+    @Test
+    void clienteSoloDebeListarSusReservas()
+            throws Exception {
+
+        Reserva propia = crearReserva();
+
+        Reserva ajena = new Reserva(
+                "Maria",
+                "maria@correo.cl",
+                EVENTO,
+                3);
+
+        when(repository.listarTodas())
+                .thenReturn(List.of(propia, ajena));
+
+        var respuesta = controller.descargarTicket(
+                null, null, null, cliente);
+
+        assertEquals(HttpStatus.OK,
+                respuesta.getStatusCode());
+
+        assertEquals(List.of(propia),
+                respuesta.getBody());
+    }
+
+    @Test
+    void clienteNoDebeConsultarCorreoAjeno() {
+
+        var error = assertThrows(
+                ResponseStatusException.class,
+                () -> controller.descargarTicket(
+                        null,
+                        "maria@correo.cl",
+                        null,
+                        cliente));
+
+        assertEquals(HttpStatus.FORBIDDEN,
+                error.getStatusCode());
+
+        verifyNoInteractions(repository);
+        verifyNoInteractions(ticketProducer);
+    }
+
+    @Test
+    void administradorDebeListarTodasLasReservas()
+            throws Exception {
+
+        Reserva primera = crearReserva();
+
+        Reserva segunda = new Reserva(
+                "Maria",
+                "maria@correo.cl",
+                EVENTO,
+                3);
+
+        when(repository.listarTodas())
+                .thenReturn(List.of(primera, segunda));
+
+        var respuesta = controller.descargarTicket(
+                null, null, null, admin);
+
+        assertEquals(HttpStatus.OK,
+                respuesta.getStatusCode());
+
+        assertEquals(List.of(primera, segunda),
+                respuesta.getBody());
+    }
+
+    @Test
+    void debeRechazarDescargaSinAutenticacion() {
+
+        var error = assertThrows(
+                ResponseStatusException.class,
+                () -> controller.descargarTicket(
+                        null, null, null, null));
+
+        assertEquals(HttpStatus.UNAUTHORIZED,
+                error.getStatusCode());
+
+        verifyNoInteractions(repository);
     }
 
     // MODIFICACION DE RESERVAS
@@ -477,7 +625,7 @@ class ReservaControllerTest {
 
         verify(s3Service).subirTicketPdf(
                 BUCKET,
-                "tickets/" + nombreArchivo(reserva),
+                "tickets/concierto-de-rock-2026/" + nombreArchivo(reserva),
                 pdf);
 
         ArgumentCaptor<TicketAsincrono> captor =
@@ -487,7 +635,7 @@ class ReservaControllerTest {
                 captor.capture());
 
         assertEquals(
-                "s3://" + BUCKET + "/tickets/"
+                "s3://" + BUCKET + "/tickets/concierto-de-rock-2026/"
                         + nombreArchivo(reserva),
                 captor.getValue().getRutaS3());
     }
@@ -536,8 +684,7 @@ class ReservaControllerTest {
         verify(repository, never())
                 .guardar(any(Reserva.class));
 
-        verify(ticketProducer).enviarError(
-                eq(reserva.getId()), anyString());
+        verifyNoInteractions(ticketProducer);
     }
 
     // ELIMINACION DE RESERVAS
@@ -578,7 +725,7 @@ class ReservaControllerTest {
 
         verify(s3Service).deleteObject(
                 BUCKET,
-                "tickets/" + nombreArchivo(reserva));
+                "tickets/concierto-de-rock-2026/" + nombreArchivo(reserva));
 
         verify(efsService).eliminarTicketPdf(
                 nombreArchivo(reserva));
@@ -614,8 +761,7 @@ class ReservaControllerTest {
         verify(repository, never())
                 .eliminar(anyString());
 
-        verify(ticketProducer).enviarError(
-                eq(reserva.getId()), anyString());
+        verifyNoInteractions(ticketProducer);
     }
 
     // ESTADISTICAS
@@ -753,13 +899,13 @@ class ReservaControllerTest {
         TicketAsincrono ticket = captor.getValue();
 
         assertEquals(
-                "s3://" + BUCKET + "/tickets/ticket-"
+                "s3://" + BUCKET + "/tickets/concierto-de-rock-2026/ticket-"
                         + ticket.getId() + ".pdf",
                 ticket.getRutaS3());
     }
 
     @Test
-    void debeEnviarErrorARabbitMQ() {
+    void debeRechazarSolicitudInvalidaSinPublicar() {
 
         assertThrows(
                 ResponseStatusException.class,
@@ -767,15 +913,14 @@ class ReservaControllerTest {
                         new ReservaController.ReservaSolicitud(
                                 NOMBRE, CORREO, EVENTO, 0)));
 
-        verify(ticketProducer).enviarError(
-                eq("SIN-ID"), anyString());
+        verifyNoInteractions(ticketProducer);
 
         verify(ticketProducer, never())
                 .enviarTicket(any(TicketAsincrono.class));
     }
 
     @Test
-    void debeRegistrarErrorPorFalloDeGeneracion()
+    void debeRechazarFalloDeGeneracionSinPublicar()
             throws Exception {
 
         when(pdfService.generarTicket(any(Reserva.class)))
@@ -787,11 +932,120 @@ class ReservaControllerTest {
                 () -> controller.generarTicket(
                         solicitudValida()));
 
-        verify(ticketProducer).enviarError(
-                anyString(), eq("Error al generar PDF"));
+        verifyNoInteractions(ticketProducer);
 
         verify(ticketProducer, never())
                 .enviarTicket(any(TicketAsincrono.class));
+    }
+
+
+    @Test
+    void debeDescargarTicketAntiguoDesdeS3() throws Exception {
+
+        activarS3();
+
+        Reserva reserva = prepararReserva();
+
+        String claveAntigua =
+                "tickets/" + nombreArchivo(reserva);
+
+        when(s3Service.existeObjeto(BUCKET, claveAntigua))
+                .thenReturn(true);
+
+        when(s3Service.downloadAsBytes(BUCKET, claveAntigua))
+                .thenReturn(pdf);
+
+        var respuesta = controller.descargarTicket(
+                reserva.getId(), null, null, admin);
+
+        assertEquals(HttpStatus.OK, respuesta.getStatusCode());
+
+        assertArrayEquals(pdf, (byte[]) respuesta.getBody());
+
+        verify(s3Service).downloadAsBytes(BUCKET, claveAntigua);
+    }
+
+    @Test
+    void debeDescargarTicketOrganizadoPorEvento() throws Exception {
+
+        activarS3();
+
+        Reserva reserva = prepararReserva();
+
+        String claveNueva =
+                "tickets/concierto-de-rock-2026/"
+                        + nombreArchivo(reserva);
+
+        when(s3Service.existeObjeto(BUCKET, claveNueva))
+                .thenReturn(true);
+
+        when(s3Service.downloadAsBytes(BUCKET, claveNueva))
+                .thenReturn(pdf);
+
+        var respuesta = controller.descargarTicket(
+                reserva.getId(), null, null, cliente);
+
+        assertEquals(HttpStatus.OK, respuesta.getStatusCode());
+
+        assertArrayEquals(pdf, (byte[]) respuesta.getBody());
+
+        verify(s3Service).downloadAsBytes(BUCKET, claveNueva);
+
+        verify(s3Service, never()).downloadAsBytes(
+                BUCKET, "tickets/" + nombreArchivo(reserva));
+    }
+
+    @Test
+    void debeCambiarTicketDeCarpetaAlModificarEvento()
+            throws Exception {
+
+        activarS3();
+
+        Reserva reserva = prepararReservaProcesada();
+
+        String claveAnterior =
+                "tickets/concierto-de-rock-2026/"
+                        + nombreArchivo(reserva);
+
+        String claveNueva =
+                "tickets/festival-de-musica-2027/"
+                        + nombreArchivo(reserva);
+
+        when(s3Service.existeObjeto(BUCKET, claveAnterior))
+                .thenReturn(true);
+
+        when(pdfService.generarTicket(reserva))
+                .thenReturn(pdf);
+
+        var solicitud =
+                new ReservaController.ReservaSolicitud(
+                        NOMBRE,
+                        CORREO,
+                        "Festival de Musica 2027",
+                        3);
+
+        var respuesta = controller.modificarReserva(
+                reserva.getId(), solicitud);
+
+        assertEquals(HttpStatus.OK, respuesta.getStatusCode());
+
+        assertEquals("Festival de Musica 2027",
+                reserva.getNombreEvento());
+
+        verify(s3Service).subirTicketPdf(
+                BUCKET, claveNueva, pdf);
+
+        verify(s3Service).deleteObject(
+                BUCKET, claveAnterior);
+
+        ArgumentCaptor<TicketAsincrono> captor =
+                ArgumentCaptor.forClass(TicketAsincrono.class);
+
+        verify(ticketAsincronoService).guardar(captor.capture());
+
+        assertEquals(
+                "s3://" + BUCKET + "/" + claveNueva,
+                captor.getValue().getRutaS3());
     }
 
     // METODOS AUXILIARES

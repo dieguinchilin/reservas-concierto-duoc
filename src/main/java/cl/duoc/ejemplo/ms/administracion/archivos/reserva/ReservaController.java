@@ -1,17 +1,26 @@
 package cl.duoc.ejemplo.ms.administracion.archivos.reserva;
 
 import java.io.IOException;
+import java.text.Normalizer;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+
+import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.jwt.Jwt;
+
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -21,6 +30,9 @@ import cl.duoc.ejemplo.ms.administracion.archivos.service.EfsService;
 @RestController
 @RequestMapping("/api/reservas")
 public class ReservaController {
+
+    private static final Logger LOGGER =
+            LoggerFactory.getLogger(ReservaController.class);
 
     private static final String TICKETS = "tickets/";
     private static final String MENSAJE = "mensaje";
@@ -63,6 +75,7 @@ public class ReservaController {
         String reservaId = null;
 
         try {
+
             validarSolicitud(solicitud);
 
             Reserva reserva = new Reserva(
@@ -82,13 +95,19 @@ public class ReservaController {
             String rutaS3 = null;
 
             if (subirS3) {
+
                 validarBucket();
 
-                awsS3Service.subirTicketPdf(
-                        bucket, TICKETS + archivo, pdf);
+                String claveS3 = generarClaveS3(reserva);
 
-                rutaS3 = "s3://" + bucket + "/"
-                        + TICKETS + archivo;
+                awsS3Service.subirTicketPdf(
+                        bucket, claveS3, pdf);
+
+                rutaS3 = "s3://" + bucket + "/" + claveS3;
+
+                LOGGER.info(
+                        "Ticket organizado por evento en S3: {}",
+                        rutaS3);
             }
 
             repository.guardar(reserva);
@@ -114,6 +133,7 @@ public class ReservaController {
                     .body(pdf);
 
         } catch (IOException | RuntimeException e) {
+
             registrarError(reservaId, e);
             throw e;
         }
@@ -125,23 +145,37 @@ public class ReservaController {
             @RequestParam String id) throws IOException {
 
         try {
+
             Reserva reserva = buscarReserva(id);
 
             validarBucket();
 
             String archivo = nombreArchivo(reserva.getId());
 
+            String claveS3 = resolverClaveS3(reserva);
+
             byte[] pdf = efsService.descargarTicketPdf(archivo);
 
             awsS3Service.subirTicketPdf(
-                    bucket, TICKETS + archivo, pdf);
+                    bucket, claveS3, pdf);
+
+            ticketAsincronoService.buscarPorId(id)
+                    .ifPresent(ticket -> {
+
+                ticket.setRutaS3(
+                        "s3://" + bucket + "/" + claveS3);
+
+                ticketAsincronoService.guardar(ticket);
+            });
 
             return ResponseEntity.ok(Map.of(
                     MENSAJE, "Ticket subido correctamente a S3",
                     "id", reserva.getId(),
-                    "archivo", archivo));
+                    "archivo", archivo,
+                    "rutaS3", "s3://" + bucket + "/" + claveS3));
 
         } catch (IOException | RuntimeException e) {
+
             registrarError(id, e);
             throw e;
         }
@@ -152,24 +186,81 @@ public class ReservaController {
     public ResponseEntity<Object> descargarTicket(
             @RequestParam(required = false) String id,
             @RequestParam(required = false) String correo,
-            @RequestParam(required = false) String evento)
+            @RequestParam(required = false) String evento,
+            Authentication authentication)
             throws IOException {
 
         try {
+
+            if (authentication == null
+                    || !authentication.isAuthenticated()
+                    || "anonymousUser".equals(
+                            authentication.getPrincipal())) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED,
+                        "Usuario no autenticado");
+            }
+
+            boolean administrador =
+                    authentication.getAuthorities()
+                            .stream()
+                            .anyMatch(a ->
+                                    "ROLE_ADMIN".equals(
+                                            a.getAuthority()));
+
+            String correoAutenticado = administrador
+                    ? null
+                    : obtenerCorreoAutenticado(authentication);
+
+            if (!administrador
+                    && (correoAutenticado == null
+                    || correoAutenticado.isBlank())) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "No fue posible identificar al usuario");
+            }
+
+            if (!administrador
+                    && correo != null
+                    && !correo.equalsIgnoreCase(
+                            correoAutenticado)) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "No tiene permiso para consultar estos tickets");
+            }
+
             if (id != null && !id.isBlank()) {
 
                 Reserva reserva = buscarReserva(id);
+
+                if (!administrador
+                        && !reserva.getCorreoCliente()
+                                .equalsIgnoreCase(
+                                        correoAutenticado)) {
+
+                    throw new ResponseStatusException(
+                            HttpStatus.FORBIDDEN,
+                            "No tiene permiso para descargar este ticket");
+                }
 
                 String archivo = nombreArchivo(reserva.getId());
 
                 byte[] pdf;
 
                 if (subirS3) {
+
                     validarBucket();
 
+                    String claveS3 = resolverClaveS3(reserva);
+
                     pdf = awsS3Service.downloadAsBytes(
-                            bucket, TICKETS + archivo);
+                            bucket, claveS3);
+
                 } else {
+
                     pdf = efsService.descargarTicketPdf(archivo);
                 }
 
@@ -180,11 +271,15 @@ public class ReservaController {
                         .body(pdf);
             }
 
+            String correoFiltro = administrador
+                    ? correo
+                    : correoAutenticado;
+
             List<Reserva> reservas = repository.listarTodas()
                     .stream()
-                    .filter(r -> correo == null
+                    .filter(r -> correoFiltro == null
                             || r.getCorreoCliente()
-                                    .equalsIgnoreCase(correo))
+                                    .equalsIgnoreCase(correoFiltro))
                     .filter(r -> evento == null
                             || r.getNombreEvento()
                                     .equalsIgnoreCase(evento))
@@ -193,6 +288,7 @@ public class ReservaController {
             return ResponseEntity.ok(reservas);
 
         } catch (IOException | RuntimeException e) {
+
             registrarError(id, e);
             throw e;
         }
@@ -206,11 +302,21 @@ public class ReservaController {
             throws IOException {
 
         try {
+
             validarSolicitud(solicitud);
 
             Reserva reserva = buscarReserva(id);
 
             exigirTicketProcesado(id);
+
+            String claveAnterior = null;
+
+            if (subirS3) {
+
+                validarBucket();
+
+                claveAnterior = resolverClaveS3(reserva);
+            }
 
             reserva.actualizarReserva(
                     solicitud.nombreCliente(),
@@ -222,13 +328,14 @@ public class ReservaController {
 
             String archivo = nombreArchivo(reserva.getId());
 
+            String claveNueva = generarClaveS3(reserva);
+
             efsService.guardarTicketPdf(archivo, pdf);
 
             if (subirS3) {
-                validarBucket();
 
                 awsS3Service.subirTicketPdf(
-                        bucket, TICKETS + archivo, pdf);
+                        bucket, claveNueva, pdf);
             }
 
             repository.guardar(reserva);
@@ -242,18 +349,32 @@ public class ReservaController {
                 ticket.setCantidadEntradas(reserva.getCantidadEntradas());
 
                 if (subirS3) {
+
                     ticket.setRutaS3(
-                            "s3://" + bucket + "/" + TICKETS + archivo);
+                            "s3://" + bucket + "/" + claveNueva);
                 }
 
                 ticketAsincronoService.guardar(ticket);
             });
+
+            if (subirS3
+                    && claveAnterior != null
+                    && !claveAnterior.equals(claveNueva)) {
+
+                awsS3Service.deleteObject(
+                        bucket, claveAnterior);
+
+                LOGGER.info(
+                        "Ticket actualizado desde {} hacia {}",
+                        claveAnterior, claveNueva);
+            }
 
             return ResponseEntity.ok(Map.of(
                     MENSAJE, "Reserva modificada correctamente",
                     "reserva", reserva));
 
         } catch (IOException | RuntimeException e) {
+
             registrarError(id, e);
             throw e;
         }
@@ -265,6 +386,7 @@ public class ReservaController {
             @PathVariable String id) throws IOException {
 
         try {
+
             Reserva reserva = buscarReserva(id);
 
             exigirTicketProcesado(id);
@@ -272,10 +394,13 @@ public class ReservaController {
             String archivo = nombreArchivo(reserva.getId());
 
             if (subirS3) {
+
                 validarBucket();
 
+                String claveS3 = resolverClaveS3(reserva);
+
                 awsS3Service.deleteObject(
-                        bucket, TICKETS + archivo);
+                        bucket, claveS3);
             }
 
             efsService.eliminarTicketPdf(archivo);
@@ -289,6 +414,7 @@ public class ReservaController {
                     "id", reserva.getId()));
 
         } catch (IOException | RuntimeException e) {
+
             registrarError(id, e);
             throw e;
         }
@@ -300,6 +426,7 @@ public class ReservaController {
             throws IOException {
 
         try {
+
             List<Reserva> reservas = repository.listarTodas();
 
             int totalEntradas = reservas.stream()
@@ -326,30 +453,131 @@ public class ReservaController {
                     "reservasPorEvento", reservasPorEvento));
 
         } catch (IOException | RuntimeException e) {
+
             registrarError(null, e);
             throw e;
         }
     }
 
-    // REGISTRAR ERRORES EN RABBITMQ
+    // GENERAR CARPETA SEGURA SEGUN EL EVENTO
+    private String generarCarpetaEvento(String nombreEvento) {
+
+        String carpeta = Normalizer.normalize(
+                        nombreEvento, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9]+", "-")
+                .replaceAll("^-+|-+$", "");
+
+        return carpeta.isBlank()
+                ? "evento"
+                : carpeta;
+    }
+
+    // GENERAR UBICACION DEL TICKET EN S3
+    private String generarClaveS3(Reserva reserva) {
+
+        return TICKETS
+                + generarCarpetaEvento(reserva.getNombreEvento())
+                + "/"
+                + nombreArchivo(reserva.getId());
+    }
+
+    // LOCALIZAR TICKETS NUEVOS Y ANTIGUOS
+    private String resolverClaveS3(Reserva reserva) {
+
+        String archivo = nombreArchivo(reserva.getId());
+
+        String claveNueva = generarClaveS3(reserva);
+
+        String claveAntigua = TICKETS + archivo;
+
+        String prefijoBucket = "s3://" + bucket + "/";
+
+        String rutaGuardada = ticketAsincronoService
+                .buscarPorId(reserva.getId())
+                .map(TicketAsincrono::getRutaS3)
+                .orElse(null);
+
+        if (rutaGuardada != null
+                && rutaGuardada.startsWith(prefijoBucket)) {
+
+            String claveGuardada =
+                    rutaGuardada.substring(prefijoBucket.length());
+
+            if (claveGuardada.startsWith(TICKETS)
+                    && (claveGuardada.equals(claveAntigua)
+                    || claveGuardada.endsWith("/" + archivo))
+                    && awsS3Service.existeObjeto(
+                            bucket, claveGuardada)) {
+
+                return claveGuardada;
+            }
+        }
+
+        if (awsS3Service.existeObjeto(bucket, claveNueva)) {
+
+            return claveNueva;
+        }
+
+        if (awsS3Service.existeObjeto(bucket, claveAntigua)) {
+
+            return claveAntigua;
+        }
+
+        return claveNueva;
+    }
+
+    // REGISTRAR ERRORES SIN PUBLICAR EN LA DLQ
     private void registrarError(String id, Exception error) {
 
-        try {
-            ticketProducer.enviarError(
-                    id == null ? "SIN-ID" : id,
-                    error.getMessage());
+        LOGGER.error(
+                "Error en la reserva {}",
+                id == null ? "SIN-ID" : id,
+                error);
+    }
 
-        } catch (Exception errorRabbit) {
-            System.err.println(
-                    "No fue posible registrar el error en RabbitMQ: "
-                            + errorRabbit.getMessage());
+    // OBTENER CORREO DEL USUARIO AUTENTICADO
+    private String obtenerCorreoAutenticado(
+            Authentication authentication) {
+
+        if (authentication.getPrincipal() instanceof Jwt jwt) {
+
+            String email = jwt.getClaimAsString("email");
+
+            if (email != null && !email.isBlank()) {
+
+                return email;
+            }
+
+            List<String> emails =
+                    jwt.getClaimAsStringList("emails");
+
+            if (emails != null && !emails.isEmpty()) {
+
+                return emails.get(0);
+            }
+
+            return null;
         }
+
+        String nombre = authentication.getName();
+
+        if (nombre == null || nombre.isBlank()) {
+
+            return null;
+        }
+
+        return nombre.contains("@")
+                ? nombre
+                : nombre + "@correo.cl";
     }
 
     // COMPROBAR QUE EL TICKET FUE PROCESADO
     private void exigirTicketProcesado(String id) {
 
         if (ticketAsincronoService.buscarPorId(id).isEmpty()) {
+
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "Debe consumir el ticket en RabbitMQ antes de modificarlo o eliminarlo");
@@ -358,6 +586,7 @@ public class ReservaController {
 
     // NOMBRE DEL ARCHIVO
     private String nombreArchivo(String id) {
+
         return "ticket-" + id + ".pdf";
     }
 
@@ -366,9 +595,11 @@ public class ReservaController {
             throws IOException {
 
         try {
+
             UUID.fromString(id);
 
         } catch (IllegalArgumentException e) {
+
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Identificador no valido");
@@ -384,6 +615,7 @@ public class ReservaController {
     private void validarBucket() {
 
         if (bucket == null || bucket.isBlank()) {
+
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "Bucket S3 no configurado");

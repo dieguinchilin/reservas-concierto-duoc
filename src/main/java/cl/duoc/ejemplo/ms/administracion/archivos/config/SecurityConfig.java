@@ -54,10 +54,30 @@ public class SecurityConfig {
                 .sessionCreationPolicy(
                     SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+
                 .requestMatchers(
                     HttpMethod.GET, RUTA_DESCARGA)
                     .hasAnyRole(CLIENTE, ADMIN)
+
+                .requestMatchers(
+                    HttpMethod.GET,
+                    "/api/eventos/disponibles",
+                    "/api/eventos/{id}",
+                    "/api/eventos/{id}/resumen",
+                    "/api/compras/resumen")
+                    .hasAnyRole(CLIENTE, ADMIN)
+
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/api/compras/confirmar")
+                    .hasAnyRole(CLIENTE, ADMIN)
+
+                .requestMatchers(
+                    HttpMethod.POST, "/api/eventos")
+                    .hasRole(ADMIN)
+
                 .anyRequest().hasRole(ADMIN))
+
             .oauth2ResourceServer(oauth2 -> oauth2
                 .jwt(jwt -> jwt
                     .jwtAuthenticationConverter(
@@ -102,8 +122,11 @@ public class SecurityConfig {
                 userId = sub;
             }
 
-            if (userId != null
-                    && !azureAdminOid.isBlank()
+            if (userId == null || userId.isBlank()) {
+                return List.of();
+            }
+
+            if (!azureAdminOid.isBlank()
                     && userId.equalsIgnoreCase(
                         azureAdminOid.trim())) {
 
@@ -129,10 +152,30 @@ public class SecurityConfig {
                 .sessionCreationPolicy(
                     SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+
                 .requestMatchers(
                     HttpMethod.GET, RUTA_DESCARGA)
                     .hasAnyRole(CLIENTE, ADMIN)
+
+                .requestMatchers(
+                    HttpMethod.GET,
+                    "/api/eventos/disponibles",
+                    "/api/eventos/{id}",
+                    "/api/eventos/{id}/resumen",
+                    "/api/compras/resumen")
+                    .hasAnyRole(CLIENTE, ADMIN)
+
+                .requestMatchers(
+                    HttpMethod.POST,
+                    "/api/compras/confirmar")
+                    .hasAnyRole(CLIENTE, ADMIN)
+
+                .requestMatchers(
+                    HttpMethod.POST, "/api/eventos")
+                    .hasRole(ADMIN)
+
                 .anyRequest().hasRole(ADMIN))
+
             .httpBasic(Customizer.withDefaults());
 
         return http.build();

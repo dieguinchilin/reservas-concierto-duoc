@@ -40,3 +40,20 @@ build/
 .aws/
 *.log
 tickets/
+
+# Seguridad EFT Semana 9
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+*.jks
+*.sso
+*.jwk
+*.pfx
+**/Wallet*/
+**/wallet/
+**/target/
+**/node_modules/
+respaldo-semana8/

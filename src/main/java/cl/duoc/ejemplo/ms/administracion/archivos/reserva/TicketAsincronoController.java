@@ -4,38 +4,17 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/tickets")
 public class TicketAsincronoController {
 
-    private final TicketConsumer ticketConsumer;
     private final TicketAsincronoService ticketService;
 
     public TicketAsincronoController(
-            TicketConsumer ticketConsumer,
             TicketAsincronoService ticketService) {
 
-        this.ticketConsumer = ticketConsumer;
         this.ticketService = ticketService;
-    }
-
-    // Consumir mensaje y guardar en Oracle
-    @PostMapping("/consumir")
-    public ResponseEntity<?> consumirTicket() {
-
-        TicketAsincrono ticket =
-                ticketConsumer.consumirTicket();
-
-        if (ticket == null) {
-            return ResponseEntity.ok(
-                    Map.of("mensaje",
-                            "No hay tickets pendientes en RabbitMQ")
-            );
-        }
-
-        return ResponseEntity.ok(ticket);
     }
 
     // Listar todos los tickets

@@ -24,6 +24,7 @@ import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
@@ -44,9 +45,10 @@ public class AwsS3Service {
         try {
             log.info("Listando objetos del bucket: {}", bucket);
 
-            ListObjectsV2Request request = ListObjectsV2Request.builder()
-                    .bucket(bucket)
-                    .build();
+            ListObjectsV2Request request =
+                    ListObjectsV2Request.builder()
+                            .bucket(bucket)
+                            .build();
 
             ListObjectsV2Response response =
                     s3Client.listObjectsV2(request);
@@ -67,6 +69,7 @@ public class AwsS3Service {
             throw new S3BucketNotFoundException(bucket, e);
 
         } catch (S3Exception e) {
+
             if (e.statusCode() == 403) {
                 throw new S3AccessDeniedException(
                         "listar objetos del bucket: " + bucket, e);
@@ -103,6 +106,7 @@ public class AwsS3Service {
             throw new S3ObjectNotFoundException(key, bucket, e);
 
         } catch (S3Exception e) {
+
             if (e.statusCode() == 403) {
                 throw new S3AccessDeniedException(
                         "descargar el objeto: " + key, e);
@@ -118,22 +122,23 @@ public class AwsS3Service {
 
         if (file == null || file.isEmpty()) {
             throw new InvalidFileException(
-                    "El archivo está vacío o es nulo");
+                    "El archivo esta vacio o es nulo");
         }
 
         if (file.getOriginalFilename() == null
                 || file.getOriginalFilename().isBlank()) {
+
             throw new InvalidFileException(
-                    "El nombre del archivo no es válido");
+                    "El nombre del archivo no es valido");
         }
 
         if (file.getSize() == 0) {
             throw new InvalidFileException(
-                    "El archivo no puede tener tamaño 0");
+                    "El archivo no puede tener tamano 0");
         }
 
         try {
-            log.info("Subiendo archivo: {} al bucket: {}, tamaño: {} bytes",
+            log.info("Subiendo archivo: {} al bucket: {}, tamano: {} bytes",
                     key, bucket, file.getSize());
 
             PutObjectRequest request = PutObjectRequest.builder()
@@ -155,6 +160,7 @@ public class AwsS3Service {
             throw new S3BucketNotFoundException(bucket, e);
 
         } catch (S3Exception e) {
+
             if (e.statusCode() == 403) {
                 throw new S3AccessDeniedException(
                         "subir archivo al bucket: " + bucket, e);
@@ -179,7 +185,7 @@ public class AwsS3Service {
 
         if (contenidoPdf == null || contenidoPdf.length == 0) {
             throw new InvalidFileException(
-                    "El ticket PDF está vacío");
+                    "El ticket PDF esta vacio");
         }
 
         try {
@@ -200,6 +206,7 @@ public class AwsS3Service {
             log.info("Ticket PDF subido correctamente a S3: {}", key);
 
         } catch (S3Exception e) {
+
             if (e.statusCode() == 403) {
                 throw new S3AccessDeniedException(
                         "subir ticket PDF al bucket: " + bucket, e);
@@ -211,11 +218,47 @@ public class AwsS3Service {
         }
     }
 
+    // COMPROBAR SI UN ARCHIVO EXISTE EN S3
+    public boolean existeObjeto(String bucket, String key) {
+
+        try {
+            HeadObjectRequest request = HeadObjectRequest.builder()
+                    .bucket(bucket)
+                    .key(key)
+                    .build();
+
+            s3Client.headObject(request);
+
+            return true;
+
+        } catch (NoSuchBucketException e) {
+            throw new S3BucketNotFoundException(bucket, e);
+
+        } catch (S3Exception e) {
+
+            if (e.statusCode() == 404) {
+                return false;
+            }
+
+            if (e.statusCode() == 403) {
+                throw new S3AccessDeniedException(
+                        "comprobar objeto: " + key, e);
+            }
+
+            throw new S3OperationException(
+                    "Error al comprobar objeto: " + key, e);
+        }
+    }
+
     // MOVER ARCHIVOS DENTRO DEL MISMO BUCKET
     public void moveObject(
             String bucket,
             String sourceKey,
             String destKey) {
+
+        if (sourceKey.equals(destKey)) {
+            return;
+        }
 
         try {
             log.info("Moviendo objeto de {} a {} en el bucket: {}",
@@ -244,6 +287,7 @@ public class AwsS3Service {
                     sourceKey, bucket, e);
 
         } catch (S3Exception e) {
+
             if (e.statusCode() == 403) {
                 throw new S3AccessDeniedException(
                         "mover objeto en el bucket: " + bucket, e);
@@ -275,6 +319,7 @@ public class AwsS3Service {
             throw new S3BucketNotFoundException(bucket, e);
 
         } catch (S3Exception e) {
+
             if (e.statusCode() == 403) {
                 throw new S3AccessDeniedException(
                         "eliminar objeto del bucket: " + bucket, e);
