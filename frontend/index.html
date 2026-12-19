@@ -1,0 +1,84 @@
+﻿<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reservas Concierto - Cloud Native</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js"></script>
+    <script src="app.js" defer></script>
+</head>
+<body>
+
+<header>
+    <h1>Reservas Concierto</h1>
+    <p>Plataforma de venta de entradas</p>
+    <p>Cloud Native - Duoc UC</p>
+</header>
+
+<main>
+    <section>
+        <h2>Inicio de sesión</h2>
+        <button id="btnLogin">Iniciar sesión con Azure</button>
+        <button id="btnLogout" hidden>Cerrar sesión</button>
+        <p id="usuario">Usuario no autenticado</p>
+    </section>
+
+    <section>
+        <h2>Eventos disponibles</h2>
+        <button id="btnEventos">Consultar eventos</button>
+        <div id="eventos"></div>
+    </section>
+
+    <section>
+        <h2>Comprar entradas</h2>
+
+        <label for="eventoId">Seleccionar evento</label>
+        <select id="eventoId"></select>
+
+        <label for="nombreCliente">Nombre del cliente</label>
+        <input id="nombreCliente" type="text">
+
+        <label for="correoCliente">Correo electrónico</label>
+        <input id="correoCliente" type="email">
+
+        <label for="cantidadEntradas">Cantidad de entradas</label>
+        <input id="cantidadEntradas" type="number" min="1" value="1">
+
+        <button id="btnResumen">Ver resumen</button>
+        <div id="resumen"></div>
+
+        <button id="btnComprar">Confirmar compra</button>
+        <div id="resultadoCompra"></div>
+    </section>
+
+    <section id="administracion" hidden>
+        <h2>Panel de administración</h2>
+
+        <label for="nombreEvento">Nombre del evento</label>
+        <input id="nombreEvento" type="text">
+
+        <label for="fechaEvento">Fecha del evento</label>
+        <input id="fechaEvento" type="datetime-local">
+
+        <label for="precioEvento">Precio de entrada</label>
+        <input id="precioEvento" type="number" min="1">
+
+        <button id="btnCrearEvento">Crear evento</button>
+        <button id="btnConsumir">Procesar ticket pendiente</button>
+    </section>
+
+    <section>
+        <h2>Resultado de operaciones</h2>
+        <pre id="resultado" aria-live="polite"></pre>
+    </section>
+</main>
+
+<footer>
+    <p>Diego Covarrubias Candia</p>
+    <p>Evaluación Final Transversal - Semana 9</p>
+    <p>Duoc UC - Cloud Native</p>
+</footer>
+
+</body>
+</html>
